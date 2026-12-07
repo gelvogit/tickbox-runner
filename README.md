@@ -1,4 +1,4 @@
-# Tickbox
+<h1><img src="docs/logo.svg" alt="" width="40" height="40" align="top"> Tickbox</h1>
 
 A simple nightly job runner. Runs your jobs in order, ticks each one **OK** or **FAIL**, keeps going after a
 failure, and sends **one summary email**.
