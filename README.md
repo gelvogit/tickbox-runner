@@ -12,6 +12,8 @@ else, with no record of what failed, how long it took, or what it printed.
 - **Logs you can read**: one log file per job per run, plus `status.json` for monitoring scripts.
 - **Not a scheduler**: cron (or a systemd timer) starts Tickbox once; Tickbox runs the list. No daemon.
 
+Website: https://gelvogit.github.io/tickbox-runner/
+
 > Status: **0.1**, in nightly use on a production server. See [DESIGN.md](DESIGN.md) for the design and decisions.
 
 ## Quick start

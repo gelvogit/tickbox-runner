@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tickbox Runner</title>
+<meta name="description" content="A simple nightly job runner: runs your jobs in order, ticks each one OK or FAIL, and sends one summary email. One Python file, no dependencies.">
+<meta property="og:title" content="Tickbox">
+<meta property="og:description" content="Runs your server's nightly jobs in order, ticks each one OK or FAIL, keeps going after a failure, and sends one email.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='5' width='26' height='25' rx='4' fill='%23b58a5a'/%3E%3Crect x='3' y='3' width='26' height='24' rx='4' fill='%232f6f5e'/%3E%3Cpath d='M9.5 15.5l4.5 4.5 8.5-9' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one 1080px column. Hero splits pitch | terminal; sections are separated by space and hairlines,
+   with cards only where a thing is a separate object (the nightly steps, the two fit lists). Shared with Shoebox's page. */
+:root {
+  --bg: #f5f7f9;
+  --surface: #ffffff;
+  --ink: #16202a;
+  --muted: #566272;
+  --line: #dce2e8;
+  --accent: #2f6f5e;
+  --accent-soft: #e3efea;
+  --on-accent: #ffffff;
+  --kraft: #b58a5a;
+  --term-bg: #0f171f;
+  --term-fg: #d5dee8;
+  --term-dim: #7f8c9a;
+  --term-ok: #7cc9a9;
+  --term-key: #e0b37f;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141a; --surface: #161d25; --ink: #e5eaf0; --muted: #9ba7b5; --line: #27313c;
+    --accent: #62b89e; --accent-soft: #18302a; --on-accent: #0b1411; --kraft: #c9a073;
+    --term-bg: #0a1015; --term-fg: #d5dee8; --term-dim: #7f8c9a; --term-ok: #7cc9a9; --term-key: #e0b37f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141a; --surface: #161d25; --ink: #e5eaf0; --muted: #9ba7b5; --line: #27313c;
+  --accent: #62b89e; --accent-soft: #18302a; --on-accent: #0b1411; --kraft: #c9a073;
+  --term-bg: #0a1015; --term-fg: #d5dee8; --term-dim: #7f8c9a; --term-ok: #7cc9a9; --term-key: #e0b37f;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.6 var(--body);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+code, pre { font-family: var(--mono); }
+h1, h2, h3 { font-family: var(--display); line-height: 1.15; text-wrap: balance; margin: 0; }
+p { margin: 0; }
+
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
+
+/* header */
+.top { border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 14px; }
+.brand { display: flex; align-items: center; gap: 10px; font: 700 19px/1 var(--display); color: var(--ink); text-decoration: none; }
+.brand svg { width: 26px; height: 26px; flex: none; }
+.nav { display: flex; gap: 20px; flex-wrap: wrap; }
+.nav a { color: var(--muted); text-decoration: none; font-weight: 500; font-size: 15px; }
+.nav a:hover { color: var(--ink); }
+
+/* hero */
+.hero .wrap { display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; padding-block: 64px 56px; }
+.hero > .wrap > * { min-width: 0; }
+.eyebrow { font: 500 13px/1 var(--mono); letter-spacing: .04em; color: var(--accent); margin-bottom: 18px; }
+.hero h1 { font-size: clamp(36px, 5.2vw, 56px); font-weight: 700; letter-spacing: -.02em; }
+.lede { margin-top: 20px; font-size: 18px; color: var(--muted); max-width: 34em; }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--surface); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn:hover { filter: brightness(1.06); }
+.facts { display: flex; gap: 8px 22px; flex-wrap: wrap; margin-top: 26px; color: var(--muted); font-size: 14px; }
+.facts span::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--kraft); margin-right: 8px; vertical-align: 2px; }
+
+/* terminal */
+.term { background: var(--term-bg); color: var(--term-fg); border-radius: 12px; box-shadow: 0 18px 40px -24px rgba(10, 20, 30, .55); overflow: hidden; }
+.term-bar { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-bottom: 1px solid rgba(255,255,255,.07); }
+.term-bar i { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,.16); }
+.term-bar b { margin-left: 8px; font: 400 12px/1 var(--mono); color: var(--term-dim); }
+.term pre { margin: 0; padding: 16px 18px 18px; font-size: 12.5px; line-height: 1.7; overflow-x: auto; }
+.term .p { color: var(--term-dim); }
+.term .k { color: var(--term-key); }
+.term .ok { color: var(--term-ok); }
+
+/* sections */
+section { border-top: 1px solid var(--line); }
+section > .wrap { padding-block: 64px; }
+.head { max-width: 640px; margin-bottom: 36px; }
+.head h2 { font-size: clamp(26px, 3.4vw, 34px); font-weight: 600; letter-spacing: -.01em; }
+.head p { margin-top: 12px; color: var(--muted); font-size: 17px; }
+
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 40px; }
+.feature h3 { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+.feature p { color: var(--muted); font-size: 15.5px; }
+.feature code { font-size: 13.5px; color: var(--ink); }
+
+.night { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; counter-reset: s; }
+.night li { counter-increment: s; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 16px 18px; }
+.night li::before { content: counter(s); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 600 13px/1 var(--mono); margin-bottom: 12px; }
+.night strong { display: block; font-family: var(--display); font-size: 16px; margin-bottom: 4px; }
+.night span { color: var(--muted); font-size: 14px; line-height: 1.5; display: block; }
+
+/* quick start */
+.steps { display: grid; gap: 28px; }
+.step { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+.step h3 { font-size: 18px; font-weight: 600; }
+.step p { color: var(--muted); font-size: 15px; margin-top: 6px; }
+.code { position: relative; background: var(--term-bg); color: var(--term-fg); border-radius: 10px; min-width: 0; }
+.code pre { margin: 0; padding: 16px 18px; padding-right: 76px; font-size: 13px; line-height: 1.65; overflow-x: auto; }
+.code .p { color: var(--term-dim); }
+.code .k { color: var(--term-key); }
+.copy { position: absolute; top: 10px; right: 10px; font: 500 12px/1 var(--body); color: var(--term-fg); background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; padding: 7px 10px; cursor: pointer; }
+.copy:hover { background: rgba(255,255,255,.14); }
+
+/* files */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+.names { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.names td { padding: 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.names td:first-child { font-family: var(--mono); font-size: 13px; color: var(--accent); white-space: nowrap; padding-right: 18px; }
+.names td:last-child { color: var(--muted); }
+.subhead { font-size: 18px; font-weight: 600; margin-bottom: 12px; }
+.note { margin-top: 16px; color: var(--muted); font-size: 15px; }
+
+/* fit */
+.fit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.fit div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+.fit h3 { font-size: 18px; font-weight: 600; margin-bottom: 12px; }
+.fit ul { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--muted); font-size: 15.5px; }
+.fit li::marker { color: var(--kraft); }
+
+/* docs links */
+.docs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 24px; }
+.docs a { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--ink); font-weight: 500; }
+.docs a:hover { color: var(--accent); }
+.docs small { display: block; color: var(--muted); font-weight: 400; font-size: 13.5px; }
+
+footer { border-top: 1px solid var(--line); }
+footer .wrap { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-block: 28px; color: var(--muted); font-size: 14px; }
+footer a { color: var(--muted); }
+
+@media (max-width: 920px) {
+  .hero .wrap { grid-template-columns: 1fr; gap: 36px; padding-block: 44px; }
+  .night { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .docs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .features, .split, .fit { grid-template-columns: 1fr; }
+  .step { grid-template-columns: 1fr; gap: 12px; }
+  .night { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  section > .wrap { padding-block: 48px; }
+  .nav a.hide-sm { display: none; }
+}
+@media (max-width: 420px) {
+  .night, .docs { grid-template-columns: 1fr; }
+  .names td:first-child { white-space: normal; word-break: break-all; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="25" rx="4" fill="var(--kraft)"/><rect x="3" y="3" width="26" height="24" rx="4" fill="var(--accent)"/><path d="M9.5 15.5l4.5 4.5 8.5-9" fill="none" stroke="var(--surface)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Tickbox
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a class="hide-sm" href="#how">How it works</a>
+      <a href="#start">Get started</a>
+      <a href="https://github.com/gelvogit/tickbox-runner#jobsxml">Docs</a>
+      <a href="https://github.com/gelvogit/tickbox-runner">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="wrap">
+      <div>
+        <p class="eyebrow">Open source &middot; MIT &middot; v0.1.0</p>
+        <h1>Your nightly jobs, ticked off.</h1>
+        <p class="lede">Tickbox runs your server's nightly jobs in order, ticks each one OK or FAIL, keeps going
+          after a failure, and sends you one email in the morning. It replaces the <code>master.sh</code> that every
+          server grows: a cron line calling a script calling everything else, with no record of what broke.</p>
+        <div class="actions">
+          <a class="btn primary" href="#start">Get started</a>
+          <a class="btn" href="https://github.com/gelvogit/tickbox-runner">View on GitHub</a>
+        </div>
+        <div class="facts">
+          <span>One Python file</span><span>No dependencies</span><span>Works with cron</span><span>Linux</span>
+        </div>
+      </div>
+      <div class="term" role="img" aria-label="A terminal showing a Tickbox run: four jobs OK, one warning, one timed out, one skipped">
+        <div class="term-bar"><i></i><i></i><i></i><b>root@myserver</b></div>
+<pre><span class="p">$</span> tickbox run
+00:00:01 START MYSERVER (tickbox 0.1.0, 6 jobs)
+00:00:01 <span class="ok">OK</span>   crontab-copy (0s)
+00:00:07 <span class="ok">OK</span>   certs (6s)
+00:01:05 <span class="ok">OK</span>   backup (58s)
+00:01:07 <span class="k">WARN</span> geocode (2s, exit code 1)
+00:11:07 FAIL sync (10m 00s, stopped after 10m 00s (<span class="k">timeout</span>))
+00:11:07 SKIP prune (sync did not finish OK)
+00:11:09 <span class="ok">OK</span>   email to you@example.com
+00:11:09 END MYSERVER: 1 failed, 1 warnings</pre>
+      </div>
+    </div>
+  </div>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>Simple on purpose, strict where it counts</h2>
+        <p>A list of commands, run one after another, with a clear answer in the morning.</p>
+      </div>
+      <div class="features">
+        <div class="feature"><h3>Jobs in order</h3><p>Written in <code>jobs.xml</code>, run top to bottom. One failure is reported and the rest carry on, so a broken sync never stops the backup.</p></div>
+        <div class="feature"><h3>Timeouts that stick</h3><p>A job past its <code>&lt;timeout&gt;</code> is stopped with everything it started (TERM, then KILL), and marked failed. No more hung jobs piling up night after night.</p></div>
+        <div class="feature"><h3>Dependencies and retries</h3><p><code>after="backup"</code> skips a job if the backup failed. <code>&lt;retries&gt;</code> gives a flaky job another go. <code>if_failed="warn"</code> for jobs that may fail now and then.</p></div>
+        <div class="feature"><h3>One email, with the evidence</h3><p>Every job's result and time, plus the last 20 lines of output of anything that failed, so you rarely need to log in to see why.</p></div>
+        <div class="feature"><h3>Logs you can read</h3><p>One log file per job per run, a short run log, and <code>status.json</code> for monitoring. The exit code is the number of failed jobs.</p></div>
+        <div class="feature"><h3>Careful with secrets</h3><p>Jobs get a clean environment, never the email password. Tickbox refuses to start if its config could be changed by anyone but root.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="head">
+        <h2>What happens each night</h2>
+        <p>Cron starts Tickbox once. Tickbox does the rest, in this order.</p>
+      </div>
+      <ol class="night">
+        <li><strong>Check</strong><span>Reads <code>jobs.xml</code>, refuses typos and unsafe permissions, takes a lock.</span></li>
+        <li><strong>Run</strong><span>Each job runs with <code>/bin/sh</code>, its own folder, environment and timeout.</span></li>
+        <li><strong>Tick</strong><span>OK, FAIL, WARN or SKIPPED, with its time and exit code.</span></li>
+        <li><strong>Log</strong><span>Each job's output goes to its own file in tonight's log folder.</span></li>
+        <li><strong>Tidy</strong><span>Log folders older than 30 days (or your choice) are removed.</span></li>
+        <li><strong>Report</strong><span>You get one email, and monitoring gets <code>status.json</code>.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="start">
+    <div class="wrap">
+      <div class="head">
+        <h2>Get started in four steps</h2>
+        <p>About ten minutes on a Linux server with Python 3.8 or newer. The <a href="https://github.com/gelvogit/tickbox-runner#readme">README</a> covers every option.</p>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <div><h3>1. Install</h3><p>Clone it and copy the two example files.</p></div>
+          <div class="code"><button class="copy" type="button">Copy</button><pre>sudo git clone https://github.com/gelvogit/tickbox-runner.git /opt/tickbox-runner
+sudo ln -s /opt/tickbox-runner/tickbox.py /usr/local/bin/tickbox
+sudo install -d -m 700 /etc/tickbox
+sudo install -m 600 /opt/tickbox-runner/jobs.example.xml /etc/tickbox/jobs.xml
+sudo install -m 600 /opt/tickbox-runner/.env.example /etc/tickbox/.env</pre></div>
+        </div>
+        <div class="step">
+          <div><h3>2. List your jobs</h3><p>One <code>&lt;job&gt;</code> per step, in the order they should run.</p></div>
+          <div class="code"><button class="copy" type="button">Copy</button><pre>&lt;job name="certs"&gt;
+  &lt;run&gt;certbot renew --quiet&lt;/run&gt;
+  &lt;timeout&gt;10m&lt;/timeout&gt;
+&lt;/job&gt;
+
+&lt;job name="backup"&gt;
+  &lt;run&gt;/usr/local/bin/backup.sh&lt;/run&gt;
+  &lt;timeout&gt;3h&lt;/timeout&gt;
+&lt;/job&gt;
+
+&lt;job name="prune" after="backup"&gt;   <span class="p">&lt;!-- only if backup was OK --&gt;</span>
+  &lt;run&gt;/usr/local/bin/prune.sh&lt;/run&gt;
+&lt;/job&gt;</pre></div>
+        </div>
+        <div class="step">
+          <div><h3>3. Set up the email</h3><p>Your SMTP login goes in <code>.env</code>, never in <code>jobs.xml</code>. Then send a sample.</p></div>
+          <div class="code"><button class="copy" type="button">Copy</button><pre>sudo nano /etc/tickbox/.env     <span class="p"># SMTP_HOST, EMAIL_TO, EMAIL_FROM ...</span>
+sudo tickbox test-email</pre></div>
+        </div>
+        <div class="step">
+          <div><h3>4. Check, run, schedule</h3><p>Fix any <code>PROBLEM</code> lines, run it once, then replace your old cron line with this one.</p></div>
+          <div class="code"><button class="copy" type="button">Copy</button><pre>sudo tickbox check
+sudo tickbox run
+
+<span class="p"># root's crontab: every night at midnight</span>
+0 0 * * * /opt/tickbox-runner/tickbox.py run &gt; /dev/null</pre></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head">
+        <h2>What it leaves behind</h2>
+        <p>Plain text files in one folder. Nothing to install to read them, and easy for other scripts to check.</p>
+      </div>
+      <div class="split">
+        <div class="term" role="img" aria-label="The files in the Tickbox log folder">
+          <div class="term-bar"><i></i><i></i><i></i><b>/var/log/tickbox</b></div>
+<pre>tickbox.log
+status.json
+2026-12-06-0000/
+  <span class="k">certs</span>.log
+  <span class="k">backup</span>.log
+2026-12-07-0000/
+  <span class="k">certs</span>.log
+  <span class="k">backup</span>.log
+  <span class="k">sync</span>.log</pre>
+        </div>
+        <div>
+          <table class="names">
+            <tr><td>tickbox.log</td><td>One line per job per night: result and time</td></tr>
+            <tr><td>status.json</td><td>The last run, for monitoring: every job's result, exit code and output tail</td></tr>
+            <tr><td>2026-12-07-0000/</td><td>One folder per run, named by when it started</td></tr>
+            <tr><td>backup.log</td><td>Everything the job printed, with a line per attempt</td></tr>
+          </table>
+          <p class="note">Already have a job that writes its own status file? <code>&lt;status_json key="subject"&gt;</code> shows its summary line next to the job in the email. <a href="https://github.com/gelvogit/tickbox-runner#logs-and-status">More on logs and status</a></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head"><h2>Is it right for you?</h2></div>
+      <div class="fit">
+        <div>
+          <h3>A good fit</h3>
+          <ul>
+            <li>A Linux server or VPS with a handful of nightly scripts</li>
+            <li>Backups, certificate renewals, syncs and clean-ups that must run in order</li>
+            <li>Replacing a <code>master.sh</code> whose failures nobody notices</li>
+            <li>One email a morning that says what worked and what did not</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Look elsewhere if you need</h3>
+          <ul>
+            <li>A scheduler: Tickbox is started by cron or a systemd timer</li>
+            <li>Jobs in parallel, or across many machines</li>
+            <li>A web dashboard, or Windows</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="head"><h2>Documentation</h2></div>
+      <div class="docs">
+        <a href="https://github.com/gelvogit/tickbox-runner#quick-start">Quick start<small>Install and first run</small></a>
+        <a href="https://github.com/gelvogit/tickbox-runner#config">Config<small>Label, logs, timeout, email</small></a>
+        <a href="https://github.com/gelvogit/tickbox-runner#jobs">Jobs<small>Every job option explained</small></a>
+        <a href="https://github.com/gelvogit/tickbox-runner#commands">Commands<small>run, check, list, test-email</small></a>
+        <a href="https://github.com/gelvogit/tickbox-runner#email">Email<small>SMTP settings and the report</small></a>
+        <a href="https://github.com/gelvogit/tickbox-runner#logs-and-status">Logs and status<small>status.json and exit codes</small></a>
+        <a href="https://github.com/gelvogit/tickbox-runner#security">Security<small>Permissions and secrets</small></a>
+        <a href="https://github.com/gelvogit/tickbox-runner/blob/main/CHANGELOG.md">Changelog<small>What changed in each version</small></a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Tickbox is open source under the <a href="https://github.com/gelvogit/tickbox-runner/blob/main/LICENSE">MIT license</a>. Sibling of <a href="https://gelvogit.github.io/shoebox-backup/">Shoebox</a>.</span>
+    <span><a href="https://github.com/gelvogit/tickbox-runner">GitHub</a> &middot; <a href="https://github.com/gelvogit/tickbox-runner/issues">Issues</a> &middot; <a href="https://github.com/gelvogit/tickbox-runner/blob/main/SECURITY.md">Security</a></span>
+  </div>
+</footer>
+
+<script>
+document.querySelectorAll(".copy").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var pre = btn.parentElement.querySelector("pre");
+    var text = pre.innerText.replace(/[ \t]+#.*$/gm, "").replace(/\s+$/, "");
+    function done(label) { btn.textContent = label; setTimeout(function () { btn.textContent = "Copy"; }, 1600); }
+    function select() {
+      var r = document.createRange(); r.selectNodeContents(pre);
+      var s = window.getSelection(); s.removeAllRanges(); s.addRange(r); done("Selected");
+    }
+    try {
+      navigator.clipboard.writeText(text).then(function () { done("Copied"); }, select);
+    } catch (e) { select(); }
+  });
+});
+</script>
+</body>
+</html>
