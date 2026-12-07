@@ -1,0 +1,14 @@
+# Your real settings and secrets never go in git (copy the *.example files)
+.env
+.env.*
+!.env.example
+jobs.xml
+*.xml
+!jobs.example.xml
+
+# Runtime
+*.log
+status.json
+__pycache__/
+*.pyc
+.ruff_cache/

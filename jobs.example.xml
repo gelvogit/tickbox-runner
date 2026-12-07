@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<!-- Tickbox jobs. Copy to jobs.xml (or /etc/tickbox/jobs.xml), chmod 600, and edit.
+     Jobs run one after another, in the order written. No secrets in this file: the email login goes in .env. -->
+<tickbox>
+  <config>
+    <label>MY_SERVER</label>                 <!-- in the email subject and heading -->
+    <log_dir>/var/log/tickbox</log_dir>       <!-- tickbox.log, status.json, and a folder of job logs per run -->
+    <keep_logs_days>30</keep_logs_days>      <!-- run log folders older than this are deleted -->
+    <default_timeout>30m</default_timeout>    <!-- s, m or h; a job past its timeout is stopped -->
+    <email>always</email>                    <!-- always | on_failure | never -->
+    <!-- <env_file>/etc/tickbox/.env</env_file>   default: .env next to this file -->
+  </config>
+
+  <job name="certs">
+    <run>certbot renew --quiet</run>
+    <timeout>10m</timeout>
+  </job>
+
+  <job name="backup">
+    <run>/opt/shoebox/shoebox.py --config /etc/shoebox/backupconfig.xml run</run>
+    <timeout>3h</timeout>
+    <!-- show a field from the job's own status file in the email -->
+    <status_json key="subject">/var/log/shoebox/status.json</status_json>
+  </job>
+
+  <!-- a job that may fail now and then: a failure is a warning, and it gets two more tries -->
+  <job name="geocode" if_failed="warn">
+    <run>/srv/app/geocode-retry.sh</run>
+    <retries>2</retries>
+    <retry_wait>1m</retry_wait>
+  </job>
+
+  <!-- only runs if "backup" finished OK -->
+  <job name="prune" after="backup">
+    <run>find /var/backups/old -mtime +30 -delete</run>
+    <dir>/var/backups</dir>
+    <env name="LC_ALL">C</env>
+  </job>
+
+  <job name="experiment" enabled="no">
+    <run>/usr/local/bin/not-ready-yet.sh</run>
+  </job>
+</tickbox>
